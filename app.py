@@ -82,16 +82,17 @@ def column_line(columns):
 
 
 def ai_settings():
-    key = os.getenv("OPENAI_API_KEY", "")
+    # Same secret name as before, or HKUST_GENAI_API_KEY. The value is the course api-key.
+    key = os.getenv("HKUST_GENAI_API_KEY") or os.getenv("OPENAI_API_KEY", "")
     if not key:
         try:
-            key = st.secrets.get("OPENAI_API_KEY", "")
+            key = st.secrets.get("HKUST_GENAI_API_KEY") or st.secrets.get("OPENAI_API_KEY", "")
         except FileNotFoundError:
             pass
     with st.sidebar.expander("AI writing and column suggestions"):
         if not key:
-            key = st.text_input("OpenAI API key (optional)", type="password")
-        st.caption("With a key: OpenAI suggests columns and drafts text. Without one: local rules and templates.")
+            key = st.text_input("HKUST GenAI API key (optional)", type="password")
+        st.caption("With a key: the course GenAI service drafts text. Without one: local rules and templates.")
         if key and st.button("Refresh AI suggestions"):
             st.session_state.pop("ai_cache", None)
     return key.strip()

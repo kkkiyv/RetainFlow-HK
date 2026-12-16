@@ -26,14 +26,19 @@ DRAFT_COPY = (
 )
 
 
+# Course GenAI gateway (OpenAI-compatible path, authenticated with api-key).
+HKUST_CHAT = "https://hkust.azure-api.net/hkust-genai/v1/chat/completions"
+HKUST_MODEL = "gpt-4.1-mini"
+
+
 def ask_json(key, instructions, data):
     """One bounded API request. Do not include raw errors, credentials, or customer rows in the UI."""
     try:
         response = requests.post(
-            "https://api.openai.com/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
+            HKUST_CHAT,
+            headers={"api-key": key, "Content-Type": "application/json"},
             json={
-                "model": "gpt-4o-mini",
+                "model": HKUST_MODEL,
                 "messages": [
                     {"role": "system", "content": instructions},
                     {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
@@ -49,9 +54,9 @@ def ask_json(key, instructions, data):
             raise ValueError("Expected an object")
         return answer
     except requests.HTTPError as error:
-        raise ValueError(f"OpenAI returned HTTP {error.response.status_code}") from None
+        raise ValueError(f"HKUST GenAI returned HTTP {error.response.status_code}") from None
     except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
-        raise ValueError("OpenAI was unavailable or returned an unreadable draft") from None
+        raise ValueError("HKUST GenAI was unavailable or returned an unreadable draft") from None
 
 
 def profile_columns(headers, rows, known):

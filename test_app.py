@@ -103,6 +103,8 @@ class AppTests(unittest.TestCase):
         self.assertFalse(a.exception)
         self.assertGreater(len(export(a)), 0)
         self.assertEqual(self.http.call_count, 1)
+        self.assertEqual(self.http.call_args.args[0], ai_help.HKUST_CHAT)
+        self.assertIn("api-key", self.http.call_args.kwargs["headers"])
 
     def test_live_and_team_approval_with_mock_server(self):
         server = self.smtp.return_value.__enter__.return_value

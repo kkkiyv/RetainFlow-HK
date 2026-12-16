@@ -21,7 +21,7 @@ streamlit run app.py
 - `impact.py` compares real customer sends against the control group over days 1–30 after approval. Estimated extra revenue = (revenue per sent customer − revenue per control customer) × number sent. An estimate is not proof of cause.
 
 ### Optional connections
-- **Live AI:** enter an OpenAI API key in the sidebar, or set `OPENAI_API_KEY` in your environment or Streamlit Cloud's **Secrets**. A key with API access and credit is needed. With no key, a failed request, or an unusable suggestion, the app falls back to local rules/templates. Do not commit keys.
+- **Live AI:** use your HKUST GenAI `api-key` in the sidebar, or set `HKUST_GENAI_API_KEY` (or `OPENAI_API_KEY`) in Streamlit Cloud **Secrets**. The app calls `https://hkust.azure-api.net/hkust-genai/v1/chat/completions` with model `gpt-4.1-mini`. With no key, a failed request, or an unusable suggestion, it falls back to local rules/templates. Do not commit keys.
 - **Real email:** use the sidebar's **Email server** settings for an SMTP account supporting STARTTLS (usually port 587). With **Test mode** on, enter your team inbox: every eligible message goes there, **one per selected non-control customer**. Start with a small file if you want to test delivery. With test mode off, a valid customer email is required. `sent` means the mail server accepted the message, not that it reached the inbox.
 - **Following month:** upload new sales covering the 30-day observation window and one original live campaign CSV. Test sends and previews do not count as real outreach. Older exports lack a mode column, so only confirm one if it actually represents customer sends.
 

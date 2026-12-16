@@ -63,7 +63,7 @@ class ViewsTest(unittest.TestCase):
         self.assertEqual(list(app.dataframe[0].value["Customer ID"]), ["A", "B", "C"])
 
     def test_whatsapp_draft(self):
-        message = " 你好，Amy!\n10% off + tea & gear? #1 / 回覆 UN "
+        message = " 你好，Amy!\n10% off + tea & gear? #1 "
         for phone in ("+852 9876 5432", "85298765432", "9876-5432"):
             url = urlsplit(whatsapp_url(phone, message))
             self.assertEqual((url.scheme, url.netloc, url.path), ("https", "wa.me", "/85298765432"))

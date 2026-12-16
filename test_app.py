@@ -51,7 +51,8 @@ class AppTests(unittest.TestCase):
         self.assertEqual(len(links), 2)
         for link in links:
             self.assertEqual(link.path, "/85223456789")
-            self.assertIn("Reply UN to unsubscribe", parse_qs(link.query)["text"][0])
+            self.assertTrue(parse_qs(link.query)["text"][0].strip())
+            self.assertNotIn("unsubscribe", parse_qs(link.query)["text"][0].lower())
         widget(a.button, "Approve preview").click().run()
         self.assertFalse(a.exception)
         rows = export(a)

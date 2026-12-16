@@ -169,16 +169,15 @@ class MessagePreviewTests(unittest.TestCase):
                 previews = rules.examples_for("New", people, {"a"}, "{offer}", "", 20, "English", limit)
                 self.assertEqual([example["name"] for example in previews], expected)
 
-    def test_footer_is_always_last_and_appears_once(self):
+    def test_fill_message_has_no_unsubscribe_footer(self):
         for language in ("English", "Cantonese"):
-            footer = rules.footer_for(language)
-            for template in ("", "Hi", f"Hi\n{footer}", f"Hi\n{footer}\nNew closing\n{footer}\n "):
-                with self.subTest(language=language, template=template):
-                    msg = rules.fill_message(template, person("A"), "Tea", language)
-                    self.assertEqual(msg.splitlines()[-1], footer)
-                    self.assertEqual(msg.count(footer), 1)
-                    if "New closing" in template:
-                        self.assertIn("New closing", msg)
+            msg = rules.fill_message(rules.default_template("Active", language), person("A"), "Tea", language)
+            with self.subTest(language=language):
+                self.assertIn("Tea", msg)
+                self.assertNotIn("unsubscribe", msg.lower())
+                self.assertNotIn("取消訂閱", msg)
+                self.assertNotIn("\n回覆 UN", msg)
+                self.assertNotIn("Reply UN", msg)
 
 
 if __name__ == "__main__":

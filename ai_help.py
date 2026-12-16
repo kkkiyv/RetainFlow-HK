@@ -22,7 +22,7 @@ DRAFT_COPY = (
     "Python appends the measured evidence verbatim. Keep each insight under 150 characters. "
     "Write templates in the requested language (Hong Kong Cantonese uses traditional characters). "
     "Use {name}, {product} and {offer} in every template. Only {offer} may describe an incentive. "
-    "Do not invent prices, gifts, discounts, deadlines or a signature. Python adds the unsubscribe line."
+    "Do not invent prices, gifts, discounts, deadlines, a signature, or an unsubscribe line."
 )
 
 

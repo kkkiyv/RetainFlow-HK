@@ -50,16 +50,16 @@ NO_WORDS = {"no", "n", "false", "0", "refused", "unsubscribe", "opt-out", "opt o
 
 TEMPLATES = {
     "Cantonese": {
-        "New": "{name}，多謝你嚟。你試咗 {product}。{offer}\n回覆 UN 取消訂閱",
-        "Active": "{name}，你好。{offer}\n回覆 UN 取消訂閱",
-        "At risk": "{name}，好耐無見。你上次嚟係 {product}。{offer}\n回覆 UN 取消訂閱",
-        "Lost": "{name}，好耐無見，我哋仲有 {product}。{offer}\n回覆 UN 取消訂閱",
+        "New": "{name}，多謝你嚟。你試咗 {product}。{offer}",
+        "Active": "{name}，你好。{offer}",
+        "At risk": "{name}，好耐無見。你上次嚟係 {product}。{offer}",
+        "Lost": "{name}，好耐無見，我哋仲有 {product}。{offer}",
     },
     "English": {
-        "New": "Hi {name}, thanks for coming in. You tried {product}. {offer}\nReply UN to unsubscribe",
-        "Active": "Hi {name}. {offer}\nReply UN to unsubscribe",
-        "At risk": "Hi {name}, we have not seen you for a while. Last time you came for {product}. {offer}\nReply UN to unsubscribe",
-        "Lost": "Hi {name}, it has been a long time. We still have {product}. {offer}\nReply UN to unsubscribe",
+        "New": "Hi {name}, thanks for coming in. You tried {product}. {offer}",
+        "Active": "Hi {name}. {offer}",
+        "At risk": "Hi {name}, we have not seen you for a while. Last time you came for {product}. {offer}",
+        "Lost": "Hi {name}, it has been a long time. We still have {product}. {offer}",
     },
 }
 
@@ -521,12 +521,6 @@ def offer_for(customer, owner_text, max_discount, language):
     return auto_offer(customer["group"], customer["vip"], customer["favourite"], max_discount, language)
 
 
-def footer_for(language):
-    if language == "Cantonese":
-        return "回覆 UN 取消訂閱"
-    return "Reply UN to unsubscribe"
-
-
 def fill_message(template, customer, offer, language):
     """Step 7. One template, then the customer's own name, product and offer."""
     name = (customer["name"] or "").strip()
@@ -537,10 +531,7 @@ def fill_message(template, customer, offer, language):
     else:
         text = text.replace("{name}，", "").replace("{name}, ", "").replace("Hi {name}", "Hi")
         text = text.replace("{name}", "")
-    text = text.replace("{product}", product).replace("{offer}", offer)
-    footer = footer_for(language)
-    body = text.replace(footer, "").strip()
-    return f"{body}\n{footer}" if body else footer
+    return text.replace("{product}", product).replace("{offer}", offer).strip()
 
 
 def default_template(group, language):

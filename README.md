@@ -17,7 +17,7 @@ streamlit run app.py
 - `app.py` connects the parts. Streamlit reruns it when an input changes. `st.session_state` keeps the draft between reruns; clicking the approval button is what triggers campaign preparation or sending.
 - `rules.py` calculates visits, spend, groups and the control list. `timing_from_sales()` computes the cutoffs; `label_customers()` applies them. There is no AI prediction of churn. `build_campaign()` prepares rows; only `send_emails()` can mark one as sent.
 - `views.py` plots the calculated totals with Plotly, displays the table, and encodes the message into a WhatsApp link.
-- `ai_help.py` asks OpenAI to suggest unrecognised columns, interpret aggregate facts and draft group templates. It sends column titles and counts, not sample cell values. Names, contact details and the actual offer are filled in locally. Python displays the measured figures; the owner reviews the wording.
+- `ai_help.py` asks the HKUST GenAI gateway to suggest unrecognised columns, interpret aggregate facts and draft group templates. It sends column titles and counts, not sample cell values. Names, contact details and the actual offer are filled in locally. Python displays the measured figures; the owner reviews the wording.
 - `impact.py` compares real customer sends against the control group over days 1–30 after approval. Estimated extra revenue = (revenue per sent customer − revenue per control customer) × number sent. An estimate is not proof of cause.
 
 ### Optional connections

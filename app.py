@@ -92,7 +92,7 @@ def ai_settings():
     with st.sidebar.expander("AI writing and column suggestions"):
         if not key:
             key = st.text_input("HKUST GenAI API key (optional)", type="password")
-        st.caption("With a key: the course GenAI service drafts text. Without one: local rules and templates.")
+        st.caption("With a key: HKUST GenAI (gpt-4.1-mini) drafts text. Without one: local rules and templates.")
         if key and st.button("Refresh AI suggestions"):
             st.session_state.pop("ai_cache", None)
     return key.strip()

@@ -15,8 +15,11 @@ import csv
 import io
 import random
 import smtplib
+import ssl
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from email import policy
+from email.errors import MessageError, NonASCIILocalPartDefect
 from email.message import EmailMessage
 from statistics import median
 
@@ -219,7 +222,7 @@ def parse_sales(rows, columns):
 def _opt_value(value, column_exists):
     if not column_exists:
         return None
-    text = str(value or "").strip().lower()
+    text = str(value if value is not None else "").strip().lower()
     if text in YES_WORDS:
         return True
     if text in NO_WORDS:
@@ -509,9 +512,7 @@ def auto_offer(group, vip, product, max_discount, language):
 
 def apply_owner_offer(text, customer):
     product = customer["favourite"] or "your next visit"
-    if "{product}" in text or "{name}" in text:
-        return text.format(product=product, name=customer["name"])
-    return text
+    return text.replace("{product}", product).replace("{name}", customer["name"])
 
 
 def offer_for(customer, owner_text, max_discount, language):
@@ -538,9 +539,8 @@ def fill_message(template, customer, offer, language):
         text = text.replace("{name}", "")
     text = text.replace("{product}", product).replace("{offer}", offer)
     footer = footer_for(language)
-    if footer not in text:
-        text = text.rstrip() + "\n" + footer
-    return text.strip()
+    body = text.replace(footer, "").strip()
+    return f"{body}\n{footer}" if body else footer
 
 
 def default_template(group, language):
@@ -562,19 +562,31 @@ def pick_control(customers):
     return set(ids[:count])
 
 
+def _mailbox(value):
+    """Return one mailbox, never an address list or an injected header."""
+    if not isinstance(value, str) or not value.strip() or "\r" in value or "\n" in value:
+        return ""
+    try:
+        header = policy.default.header_factory("To", value.strip())
+        # International mailboxes are valid if the SMTP server supports SMTPUTF8.
+        if len(header.addresses) == 1 and all(isinstance(d, NonASCIILocalPartDefect) for d in header.defects):
+            address = header.addresses[0]
+            if address.username and address.domain:
+                return address.addr_spec
+    except (MessageError, ValueError, IndexError, RecursionError):
+        pass
+    return ""
+
+
 def reachable(customer, test_mode):
     """Email is the channel. In test mode the team address stands in for the customer."""
     if test_mode:
         return True
-    return bool(customer.get("email"))
+    return bool(_mailbox(customer.get("email")))
 
 
 def build_campaign(customers, control_ids, templates, owner_offers, max_discount, language, test_mode, team_email, send_date, will_deliver):
-    """Steps 9 and 10. One row per selected customer. Status is sent, failed, or control group.
-
-    Test mode addresses every send to the team email, never to the customer.
-    A real inbox is used only when an email server is filled in.
-    """
+    """Prepare previews or pending sends. Only send_emails can confirm 'sent'."""
     rows = []
     for customer in sorted(customers, key=lambda person: (person["group"], person["customer_id"])):
         offer = offer_for(customer, owner_offers.get(customer["group"], ""), max_discount, language)
@@ -582,15 +594,12 @@ def build_campaign(customers, control_ids, templates, owner_offers, max_discount
         if customer["customer_id"] in control_ids:
             status = "control group"
             recipient = ""
-        elif test_mode and team_email:
-            status = "sent"
-            recipient = team_email
-        elif (not test_mode) and customer.get("email") and will_deliver:
-            status = "sent"
-            recipient = customer["email"]
         else:
-            status = "failed"
-            recipient = ""
+            recipient = _mailbox(team_email if test_mode else customer.get("email"))
+            if not will_deliver and (test_mode or recipient):
+                status = "preview"
+            else:
+                status = "pending" if recipient else "failed"
         rows.append(
             {
                 "date": send_date.isoformat(),
@@ -606,55 +615,74 @@ def build_campaign(customers, control_ids, templates, owner_offers, max_discount
     return rows
 
 
-def campaign_csv(rows):
+def campaign_csv(rows, mode=None):
     buffer = io.StringIO()
     fieldnames = ["date", "customer_id", "name", "group", "offer", "message", "status"]
+    if mode is not None:
+        fieldnames.append("mode")
     writer = csv.DictWriter(buffer, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
-    writer.writerows(rows)
+    for row in rows:
+        writer.writerow({**row, "mode": mode})
     return buffer.getvalue()
 
 
-def send_emails(rows, smtp):
-    """Step 9. Deliver rows already marked sent, when an email server was filled in.
+def _send_row(server, row, user):
+    recipient = _mailbox(row.get("recipient"))
+    if not recipient:
+        return "failed"
+    message = EmailMessage()
+    message["To"] = recipient
+    message["From"] = user or recipient
+    message["Subject"] = f"RetainFlow {row['group']}"
+    message.set_content(row["message"])
+    refused = server.send_message(message)
+    return "failed" if refused else "sent"
 
-    With no server, the campaign file is still the record. Test mode has already
-    addressed those rows to the team email instead of the customer.
-    """
-    if not smtp or not smtp.get("host"):
+
+def send_emails(rows, smtp):
+    """Deliver pending rows once over verified STARTTLS; update and return the same rows."""
+    pending = [row for row in rows if row["status"] == "pending"]
+    if not pending:
         return rows
-    host = smtp["host"]
-    port = int(smtp.get("port") or 587)
+    host = (smtp or {}).get("host")
+    if not host or not host.strip():
+        for row in pending:
+            row["status"] = "preview"
+        return rows
+
     user = smtp.get("user") or ""
-    password = smtp.get("password") or ""
-    for row in rows:
-        if row["status"] != "sent" or not row["recipient"]:
-            continue
-        message = EmailMessage()
-        message["To"] = row["recipient"]
-        message["From"] = user or row["recipient"]
-        message["Subject"] = f"RetainFlow {row['group']}"
-        message.set_content(row["message"])
-        try:
-            with smtplib.SMTP(host, port, timeout=20) as server:
-                server.starttls()
-                if user:
-                    server.login(user, password)
-                server.send_message(message)
-        except (OSError, smtplib.SMTPException):
-            row["status"] = "failed"
+    try:
+        raw_port = smtp.get("port")
+        port = 587 if raw_port in (None, "") else int(str(raw_port))
+        if not 1 <= port <= 65535:
+            raise ValueError("Invalid SMTP port")
+        with smtplib.SMTP(host.strip(), port, timeout=20) as server:
+            server.starttls(context=ssl.create_default_context())
+            if user:
+                server.login(user, smtp.get("password") or "")
+            for row in pending:
+                try:
+                    row["status"] = _send_row(server, row, user)
+                except smtplib.SMTPServerDisconnected:
+                    raise  # The shared connection is gone; don't retry the batch.
+                except (smtplib.SMTPException, MessageError, ValueError, IndexError, RecursionError):
+                    row["status"] = "failed"
+    except (OSError, ValueError):
+        # Connect, TLS, login, disconnect or QUIT failure: preserve confirmed outcomes.
+        for row in pending:
+            if row["status"] == "pending":
+                row["status"] = "failed"
     return rows
 
 
 def examples_for(group, customers, control_ids, template, owner_offer, max_discount, language, limit=3):
     """Two or three filled-in messages, mixing VIP and not when both exist."""
     people = [customer for customer in customers if customer["group"] == group and customer["customer_id"] not in control_ids]
-    people.sort(key=lambda customer: (not customer["vip"], customer["customer_id"]))
-    chosen = []
-    for customer in people:
-        if len(chosen) >= limit:
-            break
-        chosen.append(customer)
+    people.sort(key=lambda customer: customer["customer_id"])
+    vips = [person for person in people if person["vip"]]
+    others = [person for person in people if not person["vip"]]
+    chosen = (vips[:1] + others[:1] + vips[1:] + others[1:])[:max(0, limit)]
     previews = []
     for customer in chosen:
         offer = offer_for(customer, owner_offer, max_discount, language)

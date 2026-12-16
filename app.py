@@ -6,11 +6,19 @@ Approve and send, then the campaign file.
 """
 
 import io
+import os
+import csv
+from collections import Counter
+from hashlib import sha256
 from pathlib import Path
+from zipfile import BadZipFile
+from xml.etree.ElementTree import ParseError
 
-import pandas as pd
 import streamlit as st
 
+import ai_help
+from impact import render_impact
+from views import render_charts, render_customers, whatsapp_url
 from rules import (
     GROUPS,
     build_campaign,
@@ -19,10 +27,10 @@ from rules import (
     dashboard_numbers,
     default_template,
     examples_for,
-    group_counts,
+    fill_message,
     guess_columns,
     match_columns,
-    monthly_revenue,
+    offer_for,
     parse_sales,
     pick_control,
     read_csv,
@@ -33,7 +41,6 @@ from rules import (
     three_points,
     timing_from_sales,
     today_hk,
-    top_products,
     understood_sentence,
 )
 
@@ -74,18 +81,68 @@ def column_line(columns):
     return "Columns used: " + ", ".join(parts) + "."
 
 
+def ai_settings():
+    key = os.getenv("OPENAI_API_KEY", "")
+    if not key:
+        try:
+            key = st.secrets.get("OPENAI_API_KEY", "")
+        except FileNotFoundError:
+            pass
+    with st.sidebar.expander("AI writing and column suggestions"):
+        if not key:
+            key = st.text_input("OpenAI API key (optional)", type="password")
+        st.caption("With a key: OpenAI suggests columns and drafts text. Without one: local rules and templates.")
+        if key and st.button("Refresh AI suggestions"):
+            st.session_state.pop("ai_cache", None)
+    return key.strip()
+
+
+def ai_result(key, instructions, data):
+    if not key:
+        return {}
+    # Session-only cache: moving a table filter must not call a paid API again.
+    cache = st.session_state.setdefault("ai_cache", {})
+    signature = sha256(repr((key, instructions, data)).encode()).hexdigest()
+    if signature not in cache:
+        try:
+            cache[signature] = ai_help.ask_json(key, instructions, data)
+        except ValueError as error:
+            cache[signature] = str(error)
+    result = cache[signature]
+    if isinstance(result, str):
+        st.warning(f"{result}. Using local rules. Use ‘Refresh AI suggestions’ to retry.")
+        return {}
+    return result
+
+
 def main():
     st.set_page_config(page_title="RetainFlow HK", layout="wide")
     st.title("RetainFlow HK")
     st.caption("Upload a sales file. The app groups customers, writes one message template per group, and waits for your approval.")
 
     uploaded = st.sidebar.file_uploader("Sales file (CSV or Excel)", type=["csv", "txt", "xlsx", "xlsm"])
-    st.sidebar.file_uploader("Last month's campaign file (optional)", type=["csv"], key="campaign_upload")
-    if st.session_state.get("campaign_upload") is not None:
-        st.sidebar.caption("Saved for next phase. Measuring who came back is not built yet.")
+    previous_campaign = st.sidebar.file_uploader("Last month's campaign file (optional)", type=["csv"], key="campaign_upload")
 
-    source_name, headers, rows = load_rows(uploaded)
-    columns = guess_columns(headers, rows, match_columns(headers))
+    key = ai_settings()
+    file_token = sha256(uploaded.getvalue()).hexdigest() if uploaded else "bundled-sample"
+    new_file = st.session_state.get("file_token") != file_token
+    if new_file:
+        for field in list(st.session_state):
+            if field in ("campaign", "ai_cache", "timing_source") or field.startswith(("ask-", "template-", "offer-", "base-")):
+                del st.session_state[field]
+        st.session_state.file_token = file_token
+    try:
+        _, headers, rows = load_rows(uploaded)
+    except (UnicodeError, csv.Error, BadZipFile, ParseError, KeyError, ValueError, OSError):
+        st.error("Could not read the sales file. Upload a UTF-8 CSV or a valid Excel workbook.")
+        st.stop()
+    columns = match_columns(headers)
+    missing = [role for role in REQUIRED if role not in columns]
+    if key and missing:
+        profiles = ai_help.profile_columns(headers, rows, columns)
+        reply = ai_result(key, ai_help.MAP_COLUMNS, {"roles": missing, "columns": profiles})
+        columns = ai_help.checked_columns(reply, profiles, columns, REQUIRED)
+    columns = guess_columns(headers, rows, columns)
     columns = ask_for_missing(headers, columns)
     if any(role not in columns for role in REQUIRED):
         st.stop()
@@ -98,9 +155,8 @@ def main():
 
     as_of = max(sale["date"] for sale in sales)
     timing = timing_from_sales(sales)
-    file_token = f"{source_name}-{len(rows)}"
-    if st.session_state.get("file_token") != file_token:
-        st.session_state.file_token = file_token
+    if st.session_state.get("timing_source") != file_token:
+        st.session_state.timing_source = file_token
         st.session_state.at_risk_days = timing["at_risk_days"]
         st.session_state.lost_days = timing["lost_days"]
 
@@ -148,21 +204,18 @@ def main():
     metric_columns[3].metric("Customers at risk", f"{this['at_risk']}", delta=_delta(this["at_risk"], last["at_risk"]))
     st.caption(f"Each change is against {numbers['last_label']}.")
 
-    chart_left, chart_right = st.columns(2)
-    months = monthly_revenue(sales)
-    if months:
-        chart_left.bar_chart(pd.DataFrame({"revenue": [amount for _, amount in months]}, index=[label for label, _ in months]))
-        chart_left.caption("Revenue by month")
-    counts = group_counts(customers)
-    chart_right.bar_chart(pd.DataFrame({"customers": [counts[group] for group in GROUPS]}, index=list(GROUPS)))
-    chart_right.caption("Customers in each group")
-    products = top_products(sales)
-    if products:
-        st.bar_chart(pd.DataFrame({"revenue": [amount for _, amount in products]}, index=[name for name, _ in products]))
-        st.caption("Best-selling products")
-
-    for point in three_points(sales, numbers, customers, contact_groups):
-        st.write(point)
+    render_charts(sales, customers)
+    facts = three_points(sales, numbers, customers, contact_groups)
+    # Only aggregate statements and group names go to the writer, never customer records.
+    totals_only = [facts[0].partition(" The biggest product move is ")[0], *facts[1:]]
+    draft = ai_result(key, ai_help.DRAFT_COPY, {"facts": totals_only, "groups": contact_groups, "language": language})
+    points, ai_templates = ai_help.checked_copy(draft, facts, contact_groups)
+    assisted = points != facts or bool(ai_templates)
+    st.caption("AI-assisted draft; figures calculated in Python." if assisted else "Local summary and built-in templates.")
+    for point in points:
+        st.text(point)
+    render_customers(customers)
+    render_impact(previous_campaign, sales)
 
     chosen = selected_customers(customers, contact_groups)
     control_ids = pick_control(chosen)
@@ -183,27 +236,37 @@ def main():
                 key=f"offer-{group}-{language}",
             )
             template_key = f"template-{group}-{language}"
-            if template_key not in st.session_state:
-                st.session_state[template_key] = default_template(group, language)
+            base_key = f"base-{group}-{language}"
+            suggested = ai_templates.get(group, default_template(group, language))
+            if template_key not in st.session_state or st.session_state[template_key] == st.session_state.get(base_key):
+                st.session_state[template_key] = suggested
+            st.session_state[base_key] = suggested
             templates[group] = st.text_area(f"Template for {group}", key=template_key, height=110)
             getting = receivers(chosen, group, control_ids, test_mode)
-            st.write(f"{len(getting)} customers {group.lower()} will get this message.")
+            st.write(f"{len(getting)} eligible {group.lower()} customers (control group excluded).")
             for preview in examples_for(group, chosen, control_ids, templates[group], owner_offers[group], max_discount, language):
                 label = preview["name"] + (" · VIP" if preview["vip"] else "")
                 st.text(f"{label}\n{preview['message']}")
-                phone = team_phone if test_mode else preview["phone"]
-                if phone:
-                    digits = "".join(character for character in phone if character.isdigit())
-                    if len(digits) == 8:
-                        digits = "852" + digits
-                    if digits:
-                        st.caption(f"WhatsApp link for the demo: https://wa.me/{digits}")
+            # WhatsApp is manual and separate from the email campaign. Never use a customer phone in test mode.
+            contacts = {p["customer_id"]: p for p in chosen if p["group"] == group and p["customer_id"] not in control_ids
+                        and whatsapp_url(team_phone if test_mode else p["phone"], "draft")}
+            if contacts:
+                contact_id = st.selectbox(f"WhatsApp draft for · {group}", list(contacts))
+                person = contacts[contact_id]
+                offer = offer_for(person, owner_offers[group], max_discount, language)
+                message = fill_message(templates[group], person, offer, language)
+                url = whatsapp_url(team_phone if test_mode else person["phone"], message)
+                st.link_button(f"Open {group} draft in WhatsApp", url, help="Opens the text. You press Send in WhatsApp.")
 
     if test_mode:
         st.info("Test mode is on. Messages are addressed to the team email, not to customers in the file.")
-    if st.button("Approve and send", type="primary"):
-        if test_mode and not team_email.strip():
-            st.error("Type the team email first. Test mode sends there, and the sample file has no email column.")
+    delivering = bool(smtp_host.strip())
+    if not delivering:
+        st.caption("No email server configured. Approval creates a preview CSV; no email is sent.")
+    button_label = "Approve and send" if delivering else "Approve preview"
+    if st.button(button_label, type="primary"):
+        if delivering and test_mode and not team_email.strip():
+            st.error("Type the team email first. Test emails go only to this address.")
         elif not contact_groups:
             st.error("Choose at least one group in the settings.")
         else:
@@ -220,13 +283,27 @@ def main():
                 today_hk(),
                 will_deliver=bool(smtp["host"]),
             )
-            if smtp["host"]:
+            mode = ("test" if test_mode else "live") if delivering else "preview"
+            if delivering:
+                # Double clicks or retrying failed rows must not re-email confirmed recipients.
+                batch = sha256(repr((mode, campaign)).encode()).hexdigest()
+                history = st.session_state.setdefault("accepted_batches", {})
+                accepted = history.get(batch, set())
+                for row in campaign:
+                    if row["customer_id"] in accepted:
+                        row["status"] = "sent"
+                if accepted:
+                    st.info(f"Skipped {len(accepted)} emails already accepted for this approval.")
                 send_emails(campaign, smtp)
-            st.session_state.campaign = campaign_csv(campaign)
-            sent = sum(1 for row in campaign if row["status"] == "sent")
-            failed = sum(1 for row in campaign if row["status"] == "failed")
-            held = sum(1 for row in campaign if row["status"] == "control group")
-            st.success(f"Approved. {sent} sent, {failed} failed, {held} in the control group.")
+                history[batch] = {r["customer_id"] for r in campaign if r["status"] == "sent"}
+            st.session_state.campaign = campaign_csv(campaign, mode=mode)
+            counts = Counter(row["status"] for row in campaign)
+            if delivering:
+                summary = f"{counts['sent']} accepted by the email server"
+            else:
+                summary = f"Preview only: {counts['preview']} prepared, 0 emails sent"
+            show = st.warning if counts["failed"] else st.success
+            show(f"{summary}, {counts['failed']} failed, {counts['control group']} in the control group.")
 
     if st.session_state.get("campaign"):
         st.download_button("Download the campaign file", data=st.session_state.campaign, file_name="campaign.csv", mime="text/csv")

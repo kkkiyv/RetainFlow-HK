@@ -17,7 +17,6 @@ from xml.etree.ElementTree import ParseError
 import streamlit as st
 
 import ai_help
-from impact import render_impact
 from views import render_charts, render_customers, whatsapp_url
 from rules import (
     GROUPS,
@@ -122,7 +121,6 @@ def main():
     st.caption("Upload a sales file. The app groups customers, writes one message template per group, and waits for your approval.")
 
     uploaded = st.sidebar.file_uploader("Sales file (CSV or Excel)", type=["csv", "txt", "xlsx", "xlsm"])
-    previous_campaign = st.sidebar.file_uploader("Last month's campaign file (optional)", type=["csv"], key="campaign_upload")
 
     key = ai_settings()
     file_token = sha256(uploaded.getvalue()).hexdigest() if uploaded else "bundled-sample"
@@ -216,7 +214,6 @@ def main():
     for point in points:
         st.text(point)
     render_customers(customers)
-    render_impact(previous_campaign, sales)
 
     chosen = selected_customers(customers, contact_groups)
     control_ids = pick_control(chosen)

@@ -129,7 +129,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(server.send_message.call_count, 2)  # one team send, one customer send
         self.assertTrue(any("already accepted" in msg.value for msg in a.info))
 
-    def test_follow_up_with_excel_sales_and_prior_campaign(self):
+    def test_excel_sales_upload(self):
         wb = Workbook()
         sheet = wb.active
         sheet.append(["customer", "date", "amount"])
@@ -137,16 +137,11 @@ class AppTests(unittest.TestCase):
         sheet.append(["B", "2026-03-31", 20])
         data = io.BytesIO()
         wb.save(data)
-        prior = b"date,customer_id,status,mode\n2026-03-01,A,sent,live\n2026-03-01,B,control group,live\n"
         a = self.app.run()
         a.file_uploader[0].upload("new.xlsx", data.getvalue()).run()
-        a.file_uploader[1].upload("prior.csv", prior, "text/csv").run()
         self.assertFalse(a.exception)
-        self.assertEqual(widget(a.metric, "Estimated incremental revenue").value, "HK$50.00")
-        a.file_uploader[1].clear().upload("prior.csv", prior.replace(b",live", b",test"), "text/csv").run()
-        self.assertFalse(a.exception)
+        self.assertEqual(len(a.file_uploader), 1)
         self.assertFalse(any(m.label == "Estimated incremental revenue" for m in a.metric))
-        self.assertTrue(any("Only live campaigns" in w.value for w in a.warning))
 
     def test_untrusted_ai_reply_and_excel_opt_out(self):
         profiles = ai_help.profile_columns(["day", "member"], [{"day": "2026-01-02", "member": "X1"}], {})
